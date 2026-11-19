@@ -55,3 +55,17 @@ export function collectionIdentities(list,b,depth=0){
   });
   return origin?origin.positions.map(index=>keys[index]):keys;
 }
+
+// Chart and table selections persist these keys across renders and sessions.
+export function valueIdentity(value) {
+  return JSON.stringify([typeof value, value], (_key, item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));
+  });
+}
+
+export function valueCounts(values) {
+  const counts = new Map();
+  for (const value of values) counts.set(value, (counts.get(value) || 0) + 1);
+  return counts;
+}

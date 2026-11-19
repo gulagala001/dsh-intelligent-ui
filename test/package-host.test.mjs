@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,readFile,cp,symlink,rm,readdir,realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
-import {join,delimiter} from 'node:path';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {parse} from 'yaml';

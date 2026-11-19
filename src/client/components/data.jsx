@@ -1,7 +1,7 @@
 import React, { useId, useLayoutEffect, useRef, useState } from 'react';
 import { disabled, display, ErrorMessage, formatNumber, numeric, paint, palette, useBound } from './shared.jsx';
 import { FigureViewport } from './FigureViewport.jsx';
-import { identityDigest } from '../../runtime/identity.mjs';
+import { identityDigest, valueIdentity, valueCounts } from '../../runtime/identity.mjs';
 import { tableRowIdentities } from '../../runtime/table-selection.mjs';
 
 let percentFormatter, currencyFormatter;
@@ -45,7 +45,7 @@ export function Table({ props: p, api }) {
   // Optional keys from direct component consumers do not change the OpenUI
   // schema. Without a unique business key, only an unchanged full row is safe.
   const identities = tableRowIdentities(p.rows, p.rowKey);
-  const rowCounts = counts(identities), layout = identityDigest(JSON.stringify(identities));
+  const rowCounts = valueCounts(identities), layout = identityDigest(JSON.stringify(identities));
   const remember = index => index == null ? null : { identity: identities[index], index, layout, ambiguous: rowCounts.get(identities[index]) !== 1 };
   const resolve = entry => !entry ? null : entry.ambiguous ? entry.layout === layout && identities[entry.index] === entry.identity ? entry.index : null : rowCounts.get(entry.identity) === 1 ? identities.indexOf(entry.identity) : null;
   const validIndex = Number.isInteger(view.selected) && view.selected >= 0 && view.selected < p.rows.length;
@@ -122,11 +122,8 @@ const unitGroupLabel = group => {
   return `${labels.join(' / ')}（${group.unit || '未标注单位'}）`;
 };
 let selectionSequence = 0;
-// Preserve types and object key order independence for JSON-backed category IDs.
-const valueIdentity = value => JSON.stringify([typeof value, value], (_key, item) => item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
 const chartGlyphWidth = character => /[^\u0000-\u00ff]|[MWmw@%]/.test(character) ? 12 : 8;
 const chartTextWidth = text => Array.from(text).reduce((sum, character) => sum + chartGlyphWidth(character), 0);
-const counts = values => values.reduce((map, value) => map.set(value, (map.get(value) || 0) + 1), new Map());
 export function Chart({ props: p, api }) {
   const [state, set, error] = useBound(api, p.bind, { hidden: [], selected: null });
   const [hover, setHover] = useState(null);
@@ -142,9 +139,9 @@ export function Chart({ props: p, api }) {
   // fall back to a unique full row, or an unchanged dataset for identical rows.
   const categories = p.data.map(row => `category:${valueIdentity(row[p.x])}`);
   const baseRows = p.data.map((row, index) => Object.hasOwn(row, 'id') ? `id:${valueIdentity(row.id)}` : categories[index]);
-  const baseCounts = counts(baseRows);
+  const baseCounts = valueCounts(baseRows);
   const rowIdentities = p.data.map((row, index) => baseCounts.get(baseRows[index]) === 1 ? baseRows[index] : `row:${valueIdentity(row)}`);
-  const rowCounts = counts(rowIdentities), dataLayout = valueIdentity(p.data);
+  const rowCounts = valueCounts(rowIdentities), dataLayout = valueIdentity(p.data);
   const resolveSelection = (identity, index, transient) => {
     if (transient) {
       const evidence = selectionEvidence.current;

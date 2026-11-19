@@ -1,15 +1,11 @@
-import { identityDigest } from './identity.mjs';
+import { identityDigest, valueIdentity, valueCounts } from './identity.mjs';
 import { isTrustedElement } from './evaluate.mjs';
 import { LIMITS, validName } from './limits.mjs';
 import { catalog } from '../catalog.mjs';
 
-const identity = value => JSON.stringify([typeof value, value], (_key, item) => item && typeof item === 'object' && !Array.isArray(item)
-  ? Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]])) : item);
-const counts = values => { const result = new Map(); for (const value of values) result.set(value, (result.get(value) || 0) + 1); return result; };
-
 export function tableRowIdentities(rows, rowKey, digests) {
   const digest = value => {
-    const text = identity(value);
+    const text = valueIdentity(value);
     if (digests?.has(text)) return digests.get(text);
     const result = identityDigest(text);
     if (digests && digests.size < LIMITS.ops) digests.set(text, result);
@@ -19,7 +15,7 @@ export function tableRowIdentities(rows, rowKey, digests) {
     const key = typeof rowKey === 'function' ? rowKey(row, index) : rowKey != null ? row[rowKey] : !Array.isArray(row) ? row.id : undefined;
     return key == null ? null : `key:${digest(key)}`;
   });
-  const frequencies = counts(keys);
+  const frequencies = valueCounts(keys);
   return rows.map((row, index) => keys[index] != null && frequencies.get(keys[index]) === 1 ? keys[index] : `row:${digest(row)}`);
 }
 
@@ -31,7 +27,7 @@ function tables(tree, digests, bindings) {
     if (isTrustedElement(value) && value.name === 'Table' && validName(value.props.bind) && bindings.has(value.props.bind.replace(/^\$/, ''))) {
       const bind = value.props.bind.replace(/^\$/, '');
       const rows = tableRowIdentities(value.props.rows, value.props.rowKey, digests);
-      result.set(bind + '\0' + value.path, { bind, rows, frequencies: counts(rows) });
+      result.set(bind + '\0' + value.path, { bind, rows, frequencies: valueCounts(rows) });
     }
     if (Array.isArray(value)) value.forEach(walk);
     else if (isTrustedElement(value)) {
@@ -50,7 +46,7 @@ export function reconcileTableSelections(tree, state, previousTree, previousStat
   const clear = new Set();
   if (!bindings.size) return { state, cleared: clear };
   const digests = new Map(), previous = tables(previousTree, digests, bindings), current = tables(tree, digests, bindings), chosen = new Map();
-  const projections = counts([...current.values()].map(view => view.bind));
+  const projections = valueCounts([...current.values()].map(view => view.bind));
   for (const view of previous.values()) if (!projections.has(view.bind)) clear.add(view.bind);
   for (const [path, view] of current) {
     const selection = state[view.bind];

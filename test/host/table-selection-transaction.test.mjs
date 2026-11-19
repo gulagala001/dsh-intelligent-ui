@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { until } from '../fixtures/host.mjs';
-import { transactionHost, source, originalRows, reorderedRows, duplicateRows, legacyState, legacyPicked, unrelated, parsePayload } from '../fixtures/table-selection-transaction.mjs';
+import { transactionHost, source, reorderedRows, duplicateRows, legacyState, legacyPicked, unrelated, parsePayload } from '../fixtures/table-selection-transaction.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const textOf = content => (content ?? []).filter(part => part.type === 'text').map(part => part.text).join('\n');

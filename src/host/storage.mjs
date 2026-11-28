@@ -1,6 +1,6 @@
-import { constants } from 'node:fs';
+import { constants, watch } from 'node:fs';
 import { mkdir, lstat, open, rename, unlink, readdir } from 'node:fs/promises';
-import { resolve, parse, join, isAbsolute } from 'node:path';
+import { resolve, parse, join, isAbsolute, basename } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { LIMITS as RUNTIME_LIMITS, badKey } from '../runtime/limits.mjs';
@@ -89,7 +89,7 @@ async function acquireLock(directory) {
     // Keep this ordinary private inode permanently. SQLite's OS lock and hot
     // rollback journal cover every kill point, with no PID/recovery owner file.
     retained = true;
-    return { close() {
+    return { generation: database.prepare('SELECT generation FROM writer WHERE id=1').get().generation, identity: [actual.dev, actual.ino].join(':'), close() {
       try { database.exec('COMMIT'); }
       finally { try { database.close(); } finally { activeDirectories.delete(directory); } }
     } };
@@ -100,8 +100,8 @@ async function acquireLock(directory) {
   } finally { if (!retained) activeDirectories.delete(directory); }
 }
 
-async function cleanupAbandonedFiles(directory) {
-  for (const name of await readdir(directory)) {
+async function cleanupAbandonedFiles(directory, names) {
+  for (const name of names) {
     if (!/^\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.test(name)) continue;
     const path = join(directory, name);
     const stat = await lstat(path);
@@ -115,6 +115,74 @@ async function cleanupAbandonedFiles(directory) {
 export class StateStorage {
   #queue = Promise.resolve();
   #closed = false;
+  #watcher;
+  #changed = new Set();
+  #barrier;
+  #quota;
+  #scanMs = 0;
+  #notificationMs = 0;
+
+  #observe() {
+    if (this.#watcher) return;
+    try {
+      this.#watcher = watch(this.directory, { persistent: false }, (_event, name) => {
+        if (!name) { this.#quota = undefined; return; }
+        if (name === this.#barrier?.name) this.#barrier.done(true);
+        else if (name.endsWith('.json')) this.#changed.add(name);
+      });
+      this.#watcher.on('error', () => {
+        this.#quota = undefined;
+        this.#barrier?.done(false);
+        this.#watcher?.close();
+        this.#watcher = undefined;
+      });
+    } catch { this.#quota = undefined; }
+  }
+
+  async #measure(lock, marker, names, target, reserve) {
+    const ready = this.#quota?.generation === lock.generation - 1 && this.#quota.identity === lock.identity;
+    let observed = false;
+    if (ready && this.#watcher && this.#scanMs >= this.#notificationMs) {
+      const started = performance.now();
+      // A unique event on the same directory drains earlier notifications before
+      // cached sizes are used. A missing/coalesced event falls back to lstat.
+      let timer;
+      const boundary = new Promise(resolve => {
+        this.#barrier = { name: basename(marker), done: resolve };
+        timer = setTimeout(() => resolve(false), 60);
+      });
+      try {
+        await reserve();
+        observed = await boundary;
+        if (observed) await new Promise(resolve => setImmediate(resolve));
+        this.#notificationMs = performance.now() - started;
+      } finally { clearTimeout(timer); this.#barrier = undefined; }
+    } else await reserve();
+    const measuredAt = performance.now();
+    const quota = observed && this.#quota ? this.#quota : { sizes: new Map(), bytes: 0 };
+    // Drop the reusable index immediately. Errors and interrupted commits force
+    // the next writer to rebuild from the actual directory.
+    this.#quota = undefined;
+    const changed = this.#changed; this.#changed = new Set();
+    const records = new Set(names.filter(name => name.endsWith('.json')));
+    for (const [name, bytes] of quota.sizes) if (!records.has(name)) {
+      quota.sizes.delete(name); quota.bytes -= bytes;
+    }
+    const inspect = [...records].filter(name => !quota.sizes.has(name) || changed.has(name) || name === target);
+    for (let i = 0; i < inspect.length; i += 16) {
+      const batch = inspect.slice(i, i + 16);
+      const results = await Promise.allSettled(batch.map(name => lstat(join(this.directory, name))));
+      for (const [index, result] of results.entries()) {
+        if (result.status === 'rejected') throw result.reason;
+        const stat = result.value, name = batch[index];
+        if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new StateError(400, 'Storage contains an unsafe file');
+        quota.bytes += stat.size - (quota.sizes.get(name) ?? 0);
+        quota.sizes.set(name, stat.size);
+      }
+    }
+    if (!observed) this.#scanMs = performance.now() - measuredAt;
+    return quota;
+  }
   constructor(directory) {
     if (!isAbsolute(directory) || directory.split(/[\\/]/).includes('..')) throw new StateError(400, 'Storage directory must be an absolute canonical path');
     this.directory = resolve(directory);
@@ -167,9 +235,11 @@ export class StateStorage {
   async #save(input, verify) {
     await safeDirectory(this.directory);
     const lock = await acquireLock(this.directory);
-    let temporary;
+    let temporary, file;
     try {
-      await cleanupAbandonedFiles(this.directory);
+      this.#observe();
+      const names = await readdir(this.directory);
+      await cleanupAbandonedFiles(this.directory, names);
       await verify?.(input);
       const current = await this.get(input.session, input.block);
       const sameSource = current?.source === input.source;
@@ -177,37 +247,30 @@ export class StateStorage {
       const record = { protocolVersion, componentsVersion: sameSource ? current.componentsVersion : componentsVersion, session: input.session, block: input.block, revision: (current?.revision ?? 0) + 1, sourceRevision: input.sourceRevision, source: input.source, state: input.state };
       const bytes = Buffer.from(JSON.stringify(record));
       if (bytes.length > LIMITS.recordBytes) throw new StateError(413, 'Record exceeds limit');
-      let total = 0, records = 0;
-      const names = (await readdir(this.directory)).filter(name => name.endsWith('.json'));
-      for (let offset = 0; offset < names.length; offset += 16) {
-        // Drain every issued read before releasing the exclusive writer lock.
-        const results = await Promise.allSettled(names.slice(offset, offset + 16).map(name => lstat(join(this.directory, name))));
-        for (const result of results) {
-          if (result.status === 'rejected') throw result.reason;
-          const stat = result.value;
-          if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new StateError(400, 'Storage contains an unsafe file');
-          total += stat.size; records++;
-        }
-      }
-      const target = this.path(input.session, input.block);
-      let oldSize = 0;
-      try { oldSize = (await lstat(target)).size; } catch (error) { if (error.code !== 'ENOENT') throw error; }
-      if (total - oldSize + bytes.length > LIMITS.totalBytes || records + (current ? 0 : 1) > LIMITS.records) throw new StateError(507, 'Storage quota exceeded');
-      temporary = join(this.directory, `.${randomUUID()}.tmp`);
-      const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      try { await file.writeFile(bytes); await file.sync(); } finally { await file.close(); }
+      const target = this.path(input.session, input.block), name = basename(target);
+      const marker = join(this.directory, `.${randomUUID()}.tmp`);
+      const quota = await this.#measure(lock, marker, names, name, async () => {
+        file = await open(marker, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        temporary = marker;
+      });
+      const total = quota.bytes - (quota.sizes.get(name) ?? 0) + bytes.length;
+      if (total > LIMITS.totalBytes || quota.sizes.size + (current ? 0 : 1) > LIMITS.records) throw new StateError(507, 'Storage quota exceeded');
+      await file.writeFile(bytes); await file.sync(); await file.close(); file = undefined;
       await safeDirectory(this.directory);
       await rename(temporary, target); temporary = undefined;
       // Directory fsync is supported by Unix; Windows may reject opening directories.
       if (process.platform !== 'win32') { const dir = await open(this.directory, constants.O_RDONLY | constants.O_NOFOLLOW); try { await dir.sync(); } finally { await dir.close(); } }
+      quota.sizes.set(name, bytes.length); quota.bytes = total;
+      quota.generation = lock.generation; quota.identity = lock.identity; this.#quota = quota;
       return record;
     } finally {
+      await file?.close();
       if (temporary) await unlink(temporary).catch(() => {});
       lock.close();
     }
   }
   async close() {
     this.#closed = true;
-    await this.#queue;
+    await this.#queue; this.#watcher?.close(); this.#quota = undefined;
   }
 }

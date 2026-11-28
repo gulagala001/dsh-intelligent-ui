@@ -1,3 +1,31 @@
+# Intelligent UI 1.0.21 · DSH 0.2.2-rc.3
+
+[中文](#zh-1021) · [English](#en-1021)
+
+<a id="zh-1021"></a>
+
+## 中文
+
+### 问题修复
+
+- 连续保存控件时可复用已核对的配额信息，并在资料变动、写入中断或重新启动后重新核对。
+
+<a id="en-1021"></a>
+
+## English
+
+### Bug fixes
+
+- Repeated control saves reuse verified quota information and reconcile storage changes, interrupted writes and restarts.
+
+## 安装 / Installation
+
+DSH **0.2.2-rc.3** · Node.js **24.9.0+**
+
+[固定安装包 / Install package](https://github.com/gulagala001/dsh-intelligent-ui/releases/download/v0.2.2-rc.3.iui.1.0.21/dsh-intelligent-ui-0.2.2-rc.3.iui.1.0.21.tgz) · [安装指南 / Installation guide](https://github.com/gulagala001/dsh-intelligent-ui/blob/main/docs/install.md) · [SHA256SUMS](https://github.com/gulagala001/dsh-intelligent-ui/releases/download/v0.2.2-rc.3.iui.1.0.21/SHA256SUMS)
+
+---
+
 # Intelligent UI 1.0.20 · DSH 0.2.2-rc.3
 
 [中文](#zh-1020) · [English](#en-1020)

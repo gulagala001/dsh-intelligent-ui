@@ -66,3 +66,17 @@ test('quota scans keep byte limits and refuse unsafe unrelated records without c
   await fs.unlink(entry);
   assert.equal((await store.save(input())).revision, 1);
 });
+
+test('a warm quota index detects external growth and additional hard links', async t => {
+  const { root, store } = await fixture(t);
+  const filename = join(store.directory, 'existing.json');
+  await fs.writeFile(filename, '{}');
+  await store.save(input());
+  await fs.truncate(filename, LIMITS.totalBytes);
+  const next = { ...input(), expectedRevision: 1 };
+  await assert.rejects(store.save(next), error => error.statusCode === 507);
+  await fs.truncate(filename, 2);
+  await store.save(next);
+  await fs.link(filename, join(root, 'external-link'));
+  await assert.rejects(store.save({ ...next, expectedRevision: 2 }), /unsafe file/);
+});

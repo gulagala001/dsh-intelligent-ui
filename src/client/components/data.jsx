@@ -1,7 +1,7 @@
-import React, { useId, useLayoutEffect, useRef, useState } from 'react';
+import React, { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { disabled, display, ErrorMessage, formatNumber, numeric, paint, palette, useBound } from './shared.jsx';
 import { FigureViewport } from './FigureViewport.jsx';
-import { identityDigest, valueIdentity, valueCounts } from '../../runtime/identity.mjs';
+import { valueIdentity, valueCounts } from '../../runtime/identity.mjs';
 import { tableRowIdentities } from '../../runtime/table-selection.mjs';
 
 let percentFormatter, currencyFormatter;
@@ -11,6 +11,24 @@ function cell(value, format) {
   if (format === 'currency') return (currencyFormatter ??= new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY', maximumFractionDigits: 2 })).format(value);
   return format === 'number' ? formatNumber(value) : display(value);
 }
+// The evaluator creates fresh arrays of scalar rows. Compare their cells with
+// the last committed snapshot so a change in place (including -0) also counts.
+function useRows(input) {
+  const committed = useRef(null);
+  const old = committed.current;
+  const unchanged = old?.length === input.length && input.every((row, index) => {
+    const last = old[index];
+    if (!row || typeof row !== 'object') return Object.is(row, last);
+    if (!last || typeof last !== 'object' || Array.isArray(row) !== Array.isArray(last)) return false;
+    const keys = Object.keys(row);
+    return keys.length === Object.keys(last).length && keys.every(key =>
+      (row[key] === null || typeof row[key] !== 'object') && Object.hasOwn(last, key) && Object.is(row[key], last[key]));
+  });
+  const rows = unchanged ? old : input.map(row => Array.isArray(row) ? row.slice() : row && typeof row === 'object' ? { ...row } : row);
+  useLayoutEffect(() => { committed.current = rows; }, [rows]);
+  return rows;
+}
+
 let tableCollator;
 const mountedTableSelections = new WeakMap();
 function tableSelectionScope(api, bind) {
@@ -44,10 +62,31 @@ export function Table({ props: p, api }) {
   const mountedEvidence = scope ? tableSelectionEntry(scope)?.value : evidence.current;
   // Optional keys from direct component consumers do not change the OpenUI
   // schema. Without a unique business key, only an unchanged full row is safe.
-  const identities = tableRowIdentities(p.rows, p.rowKey);
-  const rowCounts = valueCounts(identities), layout = identityDigest(JSON.stringify(identities));
-  const remember = index => index == null ? null : { identity: identities[index], index, layout, ambiguous: rowCounts.get(identities[index]) !== 1 };
-  const resolve = entry => !entry ? null : entry.ambiguous ? entry.layout === layout && identities[entry.index] === entry.identity ? entry.index : null : rowCounts.get(entry.identity) === 1 ? identities.indexOf(entry.identity) : null;
+  const rows = useRows(p.rows), definitions = useRows(p.columns);
+  // A consumer callback may depend on values outside the rows.
+  const dynamic = typeof p.rowKey === 'function' ? tableRowIdentities(p.rows, p.rowKey) : null;
+  const projection = useMemo(() => {
+    // Read-only tables and untouched pickers need no row digests. Snapshot a
+    // callback key during rendering because it may depend on mutable input.
+    const indexRows = () => {
+      const identities = dynamic ?? tableRowIdentities(rows, p.rowKey);
+      const counts = valueCounts(identities);
+      return { identities, counts, layout: counts.size === identities.length ? null : JSON.stringify(identities) };
+    };
+    let result;
+    return () => result ??= indexRows();
+  }, [rows, p.rowKey, dynamic]);
+  const remember = index => {
+    if (index == null) return null;
+    const { identities, counts, layout } = projection();
+    return { identity: identities[index], index, layout, ambiguous: counts.get(identities[index]) !== 1 };
+  };
+  const resolve = entry => {
+    if (!entry) return null;
+    const { identities, counts, layout } = projection();
+    if (entry.ambiguous) return entry.layout === layout && identities[entry.index] === entry.identity ? entry.index : null;
+    return counts.get(entry.identity) === 1 ? identities.indexOf(entry.identity) : null;
+  };
   const validIndex = Number.isInteger(view.selected) && view.selected >= 0 && view.selected < p.rows.length;
   // Read legacy numeric selections in their original view and follow that
   // evidence on subsequent renders, without migrating or writing saved state.
@@ -76,31 +115,51 @@ export function Table({ props: p, api }) {
     // Clear incompatible projections before paint rather than rewrite indexes
     // back and forth or leave formulas/actions reading a different record.
     current.set({ ...view, selected: null, selectedIdentity: null, selectedTransient: null });
-  }, [state, selected, selectedValue, selectedIdentity, selectedTransient, layout, p.bind, api?.disabled, api?.streaming]);
+  }, [state, selected, selectedValue, selectedIdentity, selectedTransient, projection, p.bind, api?.disabled, api?.streaming]);
   const selectionFields = index => {
     const entry = remember(index);
     if (entry?.ambiguous) {
       const shared = tableSelectionEntry(scope);
       const current = shared ? shared.value : evidence.current;
-      evidence.current = current?.entry.layout === layout && current.entry.index === index ? current : { token: `table:${++selectionSequence}`, entry };
+      evidence.current = current?.entry.layout === entry.layout && current.entry.index === index ? current : { token: `table:${++selectionSequence}`, entry };
       if (shared) shared.value = evidence.current;
       return { selected: index, selectedIdentity: null, selectedTransient: evidence.current.token };
     }
     return { selected: index, selectedIdentity: entry?.identity || null, selectedTransient: null };
   };
-  const columns = p.columns.map((column, index) => typeof column === 'string' ? { key: column, label: column, index } : { ...column, index });
-  const get = (row, column) => Array.isArray(row) ? row[column.index] : row[column.key];
-  const sorted = p.rows.map((row, index) => ({ row, index }));
-  const sortColumn = columns.find(column => column.key === view.sort);
-  if (sortColumn) sorted.sort((a, b) => {
-    const av = get(a.row, sortColumn), bv = get(b.row, sortColumn);
-    const result = typeof av === 'number' && typeof bv === 'number' ? av - bv : (tableCollator ??= new Intl.Collator('zh-CN', { numeric: true })).compare(display(av), display(bv));
-    return (view.direction === 'desc' ? -1 : 1) * result || a.index - b.index;
-  });
+  const locked = disabled(api), selectable = Boolean(p.bind);
+  const columns = useMemo(() => definitions.map((column, index) => typeof column === 'string'
+    ? { key: column, label: column, index } : { ...column, index }), [definitions]);
+  // The body contains presentation only. Delegate clicks to the current
+  // render, so a cached row cannot call a retired store or overwrite a sibling.
+  const body = useMemo(() => {
+    const get = (row, column) => Array.isArray(row) ? row[column.index] : row[column.key];
+    const sorted = rows.map((row, index) => ({ row, index }));
+    const sortColumn = columns.find(column => column.key === view.sort);
+    if (sortColumn) sorted.sort((a, b) => {
+      const av = get(a.row, sortColumn), bv = get(b.row, sortColumn);
+      const result = typeof av === 'number' && typeof bv === 'number' ? av - bv : (tableCollator ??= new Intl.Collator('zh-CN', { numeric: true })).compare(display(av), display(bv));
+      return (view.direction === 'desc' ? -1 : 1) * result || a.index - b.index;
+    });
+    return sorted.map(({ row, index }) => <tr key={index} className={selected === index ? 'is-selected' : ''}>
+      {selectable && <td><button type="button" disabled={locked} className="iui-row-select" data-row={index}
+        aria-label={`选择第 ${index + 1} 行`} aria-pressed={selected === index}>{selected === index ? '●' : '○'}</button></td>}
+      {columns.map(column => {
+        const value = get(row, column);
+        return <td key={column.index} className={`iui-cell-${column.align || 'left'}${typeof value === 'number' ? ' iui-cell-numeric' : ''}`}>{cell(value, column.format)}</td>;
+      })}
+    </tr>);
+  }, [rows, columns, view.sort, view.direction, selected, selectable, locked]);
+  const pick = event => {
+    const button = event.target.closest('.iui-row-select');
+    if (!button || !selectable || disabled(api)) return;
+    const index = Number(button.dataset.row);
+    if (Number.isInteger(index) && index >= 0 && index < rows.length) set({ ...view, ...selectionFields(selected === index ? null : index) });
+  };
   return <div className="iui-table-scroll" tabIndex={0} role="region" aria-label={p.caption || '数据表格'}><table className="iui-table">
     {p.caption && <caption>{p.caption}</caption>}
     <thead><tr>{p.bind && <th scope="col" className="iui-table-selection">选择</th>}{columns.map(column => <th key={column.index} scope="col" className={`iui-cell-${column.align || 'left'}`} aria-sort={view.sort === column.key ? view.direction === 'desc' ? 'descending' : 'ascending' : 'none'}><button className="iui-table-sort" type="button" disabled={disabled(api)} onClick={() => { if (!disabled(api)) set({ ...view, ...selectionFields(selected), sort: column.key, direction: view.sort === column.key && view.direction !== 'desc' ? 'desc' : 'asc' }); }}>{column.label}<span aria-hidden="true">{view.sort === column.key ? view.direction === 'desc' ? ' ↓' : ' ↑' : ' ↕'}</span></button></th>)}</tr></thead>
-    <tbody>{sorted.map(({ row, index }) => <tr key={index} className={selected === index ? 'is-selected' : ''}>{p.bind && <td><button type="button" disabled={disabled(api)} className="iui-row-select" aria-label={`选择第 ${index + 1} 行`} aria-pressed={selected === index} onClick={() => { if (!disabled(api)) set({ ...view, ...selectionFields(selected === index ? null : index) }); }}>{selected === index ? '●' : '○'}</button></td>}{columns.map(column => <td key={column.index} className={`iui-cell-${column.align || 'left'}${typeof get(row,column)==='number'?' iui-cell-numeric':''}`}>{cell(get(row, column), column.format)}</td>)}</tr>)}</tbody>
+    <tbody onClick={pick}>{body}</tbody>
   </table>{!p.rows.length && <p className="iui-empty">暂无数据</p>}{error && <ErrorMessage>{error}</ErrorMessage>}</div>;
 }
 
@@ -137,11 +196,16 @@ export function Chart({ props: p, api }) {
   // Equal typed category labels form one filter group, including duplicate rows.
   // A unique explicit row.id identifies selection; duplicate labels without IDs
   // fall back to a unique full row, or an unchanged dataset for identical rows.
-  const categories = p.data.map(row => `category:${valueIdentity(row[p.x])}`);
-  const baseRows = p.data.map((row, index) => Object.hasOwn(row, 'id') ? `id:${valueIdentity(row.id)}` : categories[index]);
-  const baseCounts = valueCounts(baseRows);
-  const rowIdentities = p.data.map((row, index) => baseCounts.get(baseRows[index]) === 1 ? baseRows[index] : `row:${valueIdentity(row)}`);
-  const rowCounts = valueCounts(rowIdentities), dataLayout = valueIdentity(p.data);
+  const data = useRows(p.data);
+  const { categories, rowIdentities, rowCounts, dataLayout } = useMemo(() => {
+    const categories = data.map(row => `category:${valueIdentity(row[p.x])}`);
+    const base = data.map((row, index) => Object.hasOwn(row, 'id') ? `id:${valueIdentity(row.id)}` : categories[index]);
+    const counts = valueCounts(base);
+    const rowIdentities = data.map((row, index) => counts.get(base[index]) === 1 ? base[index] : `row:${valueIdentity(row)}`);
+    const rowCounts = valueCounts(rowIdentities);
+    const transient = rowCounts.size !== data.length || rowIdentities.some(identity => identity.length > 8192);
+    return { categories, rowIdentities, rowCounts, dataLayout: transient ? valueIdentity(data) : null };
+  }, [data, p.x]);
   const resolveSelection = (identity, index, transient) => {
     if (transient) {
       const evidence = selectionEvidence.current;
@@ -149,15 +213,18 @@ export function Chart({ props: p, api }) {
     }
     return typeof identity === 'string' && rowCounts.get(identity) === 1 ? rowIdentities.indexOf(identity) : null;
   };
-  const series = p.series.map((entry, index) => typeof entry === 'string' ? { key: entry, label: entry, unit: '', color: colors[index % colors.length] } : { ...entry, unit: entry.unit?.trim() || '', color: entry.color || colors[index % colors.length] });
+  const definitions = useRows(p.series);
+  const series = useMemo(() => definitions.map((entry, index) => typeof entry === 'string' ? { key: entry, label: entry, unit: '', color: colors[index % colors.length] } : { ...entry, unit: entry.unit?.trim() || '', color: entry.color || colors[index % colors.length] }), [definitions]);
   const pie = p.type === 'pie';
   const filterCategories = pie || p.categoryFilters === true, colorByCategory = p.colorBy === 'category';
-  const categoryIndexes = new Map();
-  categories.forEach((identity, index) => { if (!categoryIndexes.has(identity)) categoryIndexes.set(identity, index); });
-  const categoryGroups = [...categoryIndexes.entries()].map(([identity, index]) => ({ identity, index, label: display(p.data[index][p.x]) }));
-  // Order by typed identity so reordered views agree, and keep the first six
-  // categories distinct. Filtering uses the full data set, so colors stay put.
-  const categoryColors = new Map([...categoryIndexes.keys()].sort().map((identity, index) => [identity, colors[index % colors.length]]));
+  const { categoryIndexes, categoryGroups, categoryColors } = useMemo(() => {
+    const categoryIndexes = new Map();
+    categories.forEach((identity, index) => { if (!categoryIndexes.has(identity)) categoryIndexes.set(identity, index); });
+    const categoryGroups = p.categoryFilters ? [...categoryIndexes].map(([identity, index]) => ({ identity, index, label: display(data[index][p.x]) })) : [];
+    // Order by typed identity so reordered views agree even after filtering.
+    const categoryColors = colorByCategory ? new Map([...categoryIndexes.keys()].sort().map((identity, index) => [identity, colors[index % colors.length]])) : null;
+    return { categoryIndexes, categoryGroups, categoryColors };
+  }, [data, categories, colorByCategory, p.categoryFilters, p.x]);
   const hiddenCategorySet = new Set(hiddenCategories);
   const categoryVisible = index => !filterCategories || !hiddenCategorySet.has(categories[index]);
   const visibleRows = p.data.map((row, index) => ({ row, index })).filter(({ index }) => categoryVisible(index));
@@ -247,12 +314,17 @@ export function Chart({ props: p, api }) {
   // selected is the row position at the last explicit gesture; each view
   // projects selectedIdentity into its own order without writing shared state.
   const pointChart = ['line', 'area', 'scatter'].includes(p.type);
+  let marks;
   const nearestPoint = event => {
     const svg = event.currentTarget.closest('svg'), matrix = svg?.getScreenCTM();
     if (!matrix) return null;
     let nearest = null, best = Infinity;
-    for (const mark of svg.querySelectorAll('[data-chart-cx]')) {
-      const cx = Number(mark.dataset.chartCx), cy = Number(mark.dataset.chartCy);
+    // Positions are stable for this render. Re-read the screen transform on
+    // every move because scrolling and viewport zoom can change it.
+    marks ??= Array.from(svg.querySelectorAll('[data-chart-cx]'), mark => ({
+      mark, cx: Number(mark.dataset.chartCx), cy: Number(mark.dataset.chartCy),
+    }));
+    for (const { mark, cx, cy } of marks) {
       const dx = matrix.a * cx + matrix.c * cy + matrix.e - event.clientX;
       const dy = matrix.b * cx + matrix.d * cy + matrix.f - event.clientY;
       const distance = dx * dx + dy * dy;
@@ -296,6 +368,13 @@ export function Chart({ props: p, api }) {
   </g>;
   let pieAngle = -Math.PI / 2;
   const tabTitle = p.title || '图表';
+  const locked = disabled(api);
+  const detailRows = useMemo(() => data.map((row, index) =>
+    <tr key={index} className={savedSelection === index ? 'is-selected' : ''}>
+      <th scope="row"><button type="button" className="iui-data-select" data-row={index}
+        disabled={locked} aria-pressed={savedSelection === index}>{display(row[p.x])}</button></th>
+      {series.map(entry => <td key={entry.key}>{formatNumber(row[entry.key])}</td>)}
+    </tr>), [data, p.x, series, savedSelection, locked]);
   return <figure className="iui-chart">
     {p.title && <figcaption className="iui-chart-title" id={`${id}-title`}>{p.title}</figcaption>}
     {pie && (series.length > 1 || !metric) && <label className="iui-chart-metric">显示指标<select disabled={disabled(api)} value={metric?.key || ''} onChange={event => { if (disabled(api)) return; setHover(null); set({ ...stateObj, metric: event.target.value, hidden: hidden.filter(key => key !== event.target.value) }); }}>
@@ -333,7 +412,10 @@ export function Chart({ props: p, api }) {
     </svg></FigureViewport></div>
     <div className="iui-chart-description" id={`${id}-description`} aria-live="polite">{selectedRow ? <><strong>{display(selectedRow[p.x])}</strong>{plotted.map(entry => <span key={entry.key}>{seriesLabel(entry)}：{formatNumber(selectedRow[entry.key])}{pie && categoryVisible(selected) && ` · ${percent(selectedRow)}`}</span>)}{savedSelection != null && <button type="button" className="iui-chart-clear" disabled={disabled(api)} onClick={clear}>取消选择</button>}</> : <span className="iui-muted">{!p.data.length ? '暂无数据' : !visibleRows.length ? '请开启至少一个数据分类' : !plotted.length ? '请开启至少一个数据系列' : '点击图形或数据行，查看具体数值'}</span>}</div>
     <span className="iui-visually-hidden" id={`${id}-help`}>图形可使用方向键切换数据点，Enter 或空格选择，再次选择或 Escape 取消；下方可查看完整数据。</span>
-    <details className="iui-chart-data"><summary>查看数据</summary><div className="iui-table-scroll"><table className="iui-table"><caption className="iui-visually-hidden">{tabTitle}原始数据</caption><thead><tr><th scope="col">{p.x}</th>{series.map(entry => <th scope="col" key={entry.key}>{seriesLabel(entry)}</th>)}</tr></thead><tbody>{p.data.map((row, index) => <tr key={index} className={savedSelection === index ? 'is-selected' : ''}><th scope="row"><button type="button" className="iui-data-select" disabled={disabled(api)} aria-pressed={savedSelection === index} onClick={() => select(index)}>{display(row[p.x])}</button></th>{series.map(entry => <td key={entry.key}>{formatNumber(row[entry.key])}</td>)}</tr>)}</tbody></table></div></details>
+    <details className="iui-chart-data"><summary>查看数据</summary><div className="iui-table-scroll"><table className="iui-table"><caption className="iui-visually-hidden">{tabTitle}原始数据</caption><thead><tr><th scope="col">{p.x}</th>{series.map(entry => <th scope="col" key={entry.key}>{seriesLabel(entry)}</th>)}</tr></thead><tbody onClick={event => {
+      const button = event.target.closest('.iui-data-select');
+      if (button) select(Number(button.dataset.row));
+    }}>{detailRows}</tbody></table></div></details>
     {error && <ErrorMessage>{error}</ErrorMessage>}
   </figure>;
 }

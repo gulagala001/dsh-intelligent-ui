@@ -1,3 +1,4 @@
+import { ownerRejection } from '../owner-request.mjs';
 import { splitResponse } from '../protocol/split.mjs';
 import { identity, LIMITS, StateError, sourceHash } from './storage.mjs';
 import { protocolVersion, componentsVersion } from '../protocol/version.mjs';
@@ -46,9 +47,9 @@ export async function readBody(req) {
 }
 
 export function createApiHandler(ctx, storage, { version, hostVersion, sdkVersion }) {
-  return async (req, res) => {
+  return async (req, res, peer) => {
     try {
-      const rejection = ctx.connection.requestRejection(req);
+      const rejection = ownerRejection(ctx.connection, req, peer);
       if (rejection !== undefined) { sendJson(res, rejection, { error: rejection === 401 ? 'Authentication required' : 'Request forbidden' }); return; }
       const url = new URL(req.url, 'http://localhost');
       if (url.pathname === '/intelligent-ui/api/health') {

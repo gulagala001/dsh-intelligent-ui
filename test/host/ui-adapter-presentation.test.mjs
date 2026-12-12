@@ -94,6 +94,20 @@ test('hover chat seats float inside the full native row, preserve actions and ke
   await page.locator('.abc_newSession').focus(); await page.keyboard.press('Tab');
   assert.equal(await page.evaluate(() => document.activeElement.classList.contains('iui-new-session-chat')), true);
   await page.keyboard.press('Enter'); assert.equal(await page.evaluate(() => window.entranceCreationCount()), 1);
+  for (const depth of [1, 2, 4]) {
+    await page.evaluate(depth => {
+      const row = document.getElementById('sidebar'), button = row.querySelector('.abc_newSession');
+      let owner = row;
+      for (let i = 0; i < depth; i++) {
+        const slot = document.createElement('div'); slot.style.display = 'contents';
+        owner.append(slot); owner = slot;
+      }
+      owner.append(button);
+    }, depth);
+    await page.waitForFunction(() => document.querySelector('.abc_newSession').nextElementSibling?.dataset.iuiEntranceLayout === 'overlay');
+    assert.equal(await page.locator('#sidebar .iui-new-session-seat').count(), 1);
+    assert.equal((await page.locator('.abc_newSession').boundingBox()).width, nativeWidth);
+  }
   await page.evaluate(() => window.setEntranceBusy(true));
   await page.waitForFunction(() => document.querySelector('.iui-new-session-plus').disabled);
   assert.equal(await page.locator('.abc_newSession').isDisabled(), false);

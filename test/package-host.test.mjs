@@ -10,7 +10,7 @@ import {hostPins} from '../scripts/host-versions.mjs';
 import {cacheName} from '../scripts/prepare-host-sdk.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
-const host=JSON.parse(await readFile(join(root,'package.json'),'utf8')).engines.dsh;
+const host=JSON.parse(await readFile(join(root,'package.json'),'utf8')).devDependencies['@deepseek-ai/dsh'];
 // The fixture runs the complete packager; only install is replaced so it cannot fetch dependencies.
 async function fixture(t){
   const base=await realpath(await mkdtemp(join(tmpdir(),'iui-host-package-')));
@@ -29,7 +29,7 @@ async function fixture(t){
   await writeFile(join(source,'scripts/build.mjs'),`import {mkdir,writeFile} from 'node:fs/promises';
 if(process.env.IUI_FIXTURE_FAIL==='build')throw Error('Synthetic build failure');
 await mkdir('lib',{recursive:true});await writeFile('lib/current.js','current');`);
-  await writeFile(join(source,'package.json'),JSON.stringify({name:'iui-package-host-fixture',version:host+'.iui.1.0.0',files:['src','lib','presets'],engines:{dsh:host},devDependencies:{},peerDependencies:{}}));
+  await writeFile(join(source,'package.json'),JSON.stringify({name:'iui-package-host-fixture',version:host+'.iui.1.0.0',files:['src','lib','presets'],engines:{dsh:'*'},devDependencies:{'@deepseek-ai/dsh':host},peerDependencies:{}}));
   const pnpm=process.env.IUI_PNPM_ENTRY??process.env.npm_execpath;
   assert.ok(pnpm,'run this test with the declared pnpm script');
   const launcher=join(bin,'pnpm.cjs');
@@ -47,6 +47,8 @@ try{process.stdout.write(execFileSync(process.execPath,[${JSON.stringify(pnpm)},
 
 test('fresh host packaging removes deleted source and generated files while preserving unowned old output', {skip:process.platform==='win32'},async t=>{
   const f=await fixture(t);
+  for (const value of [...Object.getOwnPropertyNames(Object.prototype), 'missing']) assert.throws(() => hostPins(value), /pinned/);
+  assert.match(f.run('0.2.1-rc.1').stderr, /source SDK/);
   {
     const target=join(f.builds,host);
     await mkdir(join(target,'src'),{recursive:true});await writeFile(join(target,'src/removed-module.mjs'),'old module');
@@ -60,6 +62,7 @@ test('fresh host packaging removes deleted source and generated files while pres
     assert.ok(!files.some(path=>/removed-module|user-data|iui-package-host\.json/.test(path)));
     const pkg=JSON.parse(execFileSync('tar',['-xOf',result.package,'package/package.json'],{encoding:'utf8'}));
     assert.equal(pkg.version,host+'.iui.1.0.0');
+    assert.equal(pkg.engines.dsh,'*');
     for(const section of ['peerDependencies','devDependencies']){
       assert.equal(pkg[section]['@deepseek-ai/dsh'],host);
       assert.equal(pkg[section]['@deepseek-ai/cordis'],hostPins(host).cordis);

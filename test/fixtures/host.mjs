@@ -126,7 +126,13 @@ export async function hostFixture(t,{reply='完成。',plugin=true,extraPackages
   } else {
     if(!pluginFirst)for(const spec of extraPackages)cliRun(['plugin','--profile','iui-test','add',spec]);
     if(plugin&&process.env.IUI_TEST_PACKAGE){tar=process.env.IUI_TEST_PACKAGE;cliRun(['plugin','--profile','iui-test','add','file:'+tar]);}
-    else if(plugin){const [pack]=JSON.parse(execFileSync('npm',['pack','--ignore-scripts','--json','--pack-destination',root],{cwd:repo,encoding:'utf8'}));tar=join(root,pack.filename);cliRun(['plugin','--profile','iui-test','add','file:'+tar]);}
+    else if (plugin) {
+      const report = JSON.parse(execFileSync('npm',['pack','--ignore-scripts','--json','--pack-destination',root],{cwd:repo,encoding:'utf8'}));
+      const reports = typeof report?.filename === 'string' ? [report] : Object.values(report ?? {});
+      if (reports.length !== 1 || !reports[0]?.filename) throw Error('Expected exactly one npm archive');
+      tar = join(root, reports[0].filename);
+      cliRun(['plugin', '--profile', 'iui-test', 'add', 'file:' + tar]);
+    }
     if(pluginFirst)for(const spec of extraPackages)cliRun(['plugin','--profile','iui-test','add',spec]);
   }
   if(observerPackage)cliRun(['plugin','--profile','iui-test','add','file:'+observerPackage]);

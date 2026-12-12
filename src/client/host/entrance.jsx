@@ -22,7 +22,7 @@ button[data-iui-entrance-wide] > [class*="_newSessionShortcut"]{visibility:hidde
 export function installEntranceSeats(document, notify, { MutationObserver = globalThis.MutationObserver,
   ResizeObserver = globalThis.ResizeObserver } = {}) {
   const seats = new Map();
-  let scheduled = false, stopped = false;
+  let scheduled = false, stopped = false, placement;
   const selector = 'button[class*="_newSession"],button[class*="_iconButton"][aria-label]';
   const isNew = button => {
     if (!button.matches(selector)) return false;
@@ -66,7 +66,11 @@ export function installEntranceSeats(document, notify, { MutationObserver = glob
       const nativeRow = /_newSession(?:\s|$)/.test(button.className);
       // A collapsed row/icon remains a separate native target. Do not overlay
       // two touch targets into a rail-sized button even inside a wider parent.
-      const wide = nativeRow && rect.width >= 120 && root.getBoundingClientRect().width > 100;
+      // Slots and tooltips can contribute several display:contents wrappers.
+      // They own DOM children but have no box. Measure the actual layout row.
+      let row = root;
+      while (row.parentElement && document.defaultView?.getComputedStyle?.(row).display === 'contents') row = row.parentElement;
+      const wide = nativeRow && rect.width >= 120 && row.getBoundingClientRect().width > 100;
       button.toggleAttribute('data-iui-entrance-wide', wide);
       record.seat.toggleAttribute('data-iui-entrance-overlay', wide);
       record.seat.dataset.iuiEntranceLayout = wide ? 'overlay' : nativeRow ? 'rail' : 'chrome';
@@ -89,6 +93,12 @@ export function installEntranceSeats(document, notify, { MutationObserver = glob
       record.seat.toggleAttribute('data-iui-entrance-hovered', button.matches(':hover') || record.seat.matches(':hover'));
       record.seat.toggleAttribute('data-iui-entrance-keyboard', button.matches(':focus-visible'));
     }
+  };
+  const schedulePlacement = () => {
+    const view = document.defaultView;
+    if (stopped || scheduled || placement !== undefined) return;
+    if (!view?.requestAnimationFrame) { place(); return; }
+    placement = view.requestAnimationFrame(() => { placement = undefined; place(); });
   };
   const scan = () => {
     scheduled = false;
@@ -124,18 +134,19 @@ export function installEntranceSeats(document, notify, { MutationObserver = glob
         if (node.matches(selector) && isNew(node) || [...node.querySelectorAll(selector)].some(isNew)) { schedule(); return; }
       }
     }
-    // Unrelated content can still shift the row without resizing it.
-    place();
+    // Coalesce incidental layout changes during a streamed reply.
+    schedulePlacement();
   });
   const resize = ResizeObserver ? new ResizeObserver(place) : undefined;
   observer.observe(document.body, { subtree: true, childList: true, attributes: true,
     attributeFilter: ['class', 'aria-label', 'aria-keyshortcuts', 'data-sidebar-collapsed'] });
   document.defaultView?.addEventListener('resize', schedule);
-  document.addEventListener('scroll', schedule, true);
+  document.addEventListener('scroll', schedulePlacement, true);
   scan();
   return () => {
     stopped = true; observer.disconnect(); resize?.disconnect();
-    document.defaultView?.removeEventListener('resize', schedule); document.removeEventListener('scroll', schedule, true);
+    if (placement !== undefined) document.defaultView.cancelAnimationFrame(placement);
+    document.defaultView?.removeEventListener('resize', schedule); document.removeEventListener('scroll', schedulePlacement, true);
     for (const [button, record] of seats) { record.release(); button.removeAttribute('data-iui-entrance-wide'); record.seat.remove(); }
     seats.clear();
   };

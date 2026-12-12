@@ -185,3 +185,27 @@ test('disabled projections do not write, then clear their incompatible public in
  assert.deepEqual(await state(page),saved);assert.equal(await page.evaluate(()=>window.tableHarness.writes),writes);
  await page.evaluate(()=>window.tableHarness.setLocked(false));await settle(page);assert.equal((await state(page)).selected,null);assert.equal(await page.evaluate(()=>window.tableHarness.writes),writes+1);
 });
+
+test('cached tables handle in-place scalar changes, the current binding and edited callback keys',async t=>{
+ const page=await mount(t);
+ const row=page.locator('.iui-table tbody tr').first();
+ await page.evaluate(()=>{
+   const h=window.tableHarness;
+   h.rows[0].score=-0;
+   h.setBound({...h.state.table,carry:'latest'});
+ });
+ await settle(page);
+ await page.getByRole('button',{name:'选择第 1 行',exact:true}).click();
+ assert.equal((await state(page)).carry,'latest');
+ await page.evaluate(()=>{const h=window.tableHarness;h.rows[0].score=75;h.setLocked(true);});
+ await settle(page);
+ assert.match(await row.innerText(),/75/);
+ assert.equal(await row.locator('button').isDisabled(),true);
+ await page.evaluate(()=>window.tableHarness.setLocked(false));await settle(page);
+ assert.equal((await state(page)).selected,null);
+ await page.evaluate(()=>{window.keySuffix='a';window.tableHarness.setRowKey(row=>row.name+window.keySuffix);});
+ await settle(page);await row.locator('button').click();
+ await page.evaluate(()=>{const h=window.tableHarness;window.keySuffix='b';h.setBound({...h.state.table});});
+ await settle(page);
+ assert.equal((await state(page)).selected,null);
+});

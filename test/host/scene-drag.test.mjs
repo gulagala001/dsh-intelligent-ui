@@ -69,7 +69,7 @@ test('packaged native Web drag: final deltas, shared expanded scene, cancel, key
   await sessionRow().click();
   const inline = page.locator('[data-iui-block]:not(.iui-artifact-pane [data-iui-block])').first();
   await inline.locator('.iui-scene-canvas').waitFor();
-  await until(async () => (await inline.innerText()).includes('已保存'));
+  await inline.getByRole('status').filter({ hasText: /^默认设置$/ }).waitFor();
   const block = await inline.getAttribute('data-iui-block');
   assert.match(block, /^\d+:\d+:\d+:\d+$/);
   await assertPoint(inline, 80, 70);

@@ -83,7 +83,7 @@ test('packaged native Web scene controls: parameter restart, game feedback, drag
   const simulation = inline.locator('.iui-simulation'), game = inline.locator('.iui-game');
   await simulation.locator('.iui-scene-canvas').waitFor();
   await game.locator('.iui-scene-canvas').waitFor();
-  await until(async () => (await inline.innerText()).includes('已保存'));
+  await inline.getByRole('status').filter({ hasText: /^默认设置$/ }).waitFor();
   const block = await inline.getAttribute('data-iui-block');
   assert.match(block, /^\d+:\d+:\d+:\d+$/);
   const baselineRequests = f.requests.length, stages = [], records = {}, screenshots = [];

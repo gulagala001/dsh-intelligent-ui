@@ -13,7 +13,7 @@ const hostVersion=pkg.devDependencies['@deepseek-ai/dsh'],pins=hostPins(hostVers
 const expected={'@deepseek-ai/dsh':hostVersion,'@deepseek-ai/cordis':pins.cordis,'@deepseek-ai/schemastery':pins.schema};
 for(const [name,version] of Object.entries(expected)){
   const installed=JSON.parse(await readFile(require.resolve(name+'/package.json'),'utf8')).version;
-  if(installed!==version||pkg.devDependencies[name]!==version||pkg.peerDependencies[name]!==version)throw Error(`Host build requires ${name}@${version}, installed ${installed}`);
+  if(installed!==version||pkg.devDependencies[name]!==version||!pkg.peerDependencies[name].split(' || ').includes(version))throw Error(`Host build requires ${name}@${version}, installed ${installed}`);
 }
 const lock=parse(await readFile(new URL('../pnpm-lock.yaml',import.meta.url),'utf8'));
 const importer = {...lock.importers['.'].dependencies, ...lock.importers['.'].devDependencies};

@@ -6,7 +6,7 @@
   "license": "MIT",
   "engines": {
     "node": ">=24.9.0",
-    "dsh": "0.2.2-rc.3"
+    "dsh": "*"
   },
   "main": "src/index.mjs",
   "exports": {
@@ -95,9 +95,9 @@
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "4.1.0",
-    "@deepseek-ai/schemastery": "3.19.0",
-    "@deepseek-ai/dsh": "0.2.2-rc.3"
+    "@deepseek-ai/cordis": "4.1.0 || 4.2.0-alpha.4",
+    "@deepseek-ai/schemastery": "3.19.0 || 3.20.0-alpha.4",
+    "@deepseek-ai/dsh": "0.2.2-rc.3 || 0.3.0-alpha.1"
   },
   "packageManager": "pnpm@11.28.5",
   "peerDependenciesMeta": {

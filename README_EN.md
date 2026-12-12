@@ -2,6 +2,8 @@
 
 <h1 align="center">DSH Intelligent UI</h1>
 
+> **The local development build targets DSH 0.3.0 Alpha 1.**  The release links and requirements below describe the previous public build.
+
 <p align="center"><strong>Turn AI answers into small tools you can work with: change a number and the result updates instantly.</strong><br>A DeepSeek Harness plugin</p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>

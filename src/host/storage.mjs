@@ -244,6 +244,7 @@ export class StateStorage {
       const current = await this.get(input.session, input.block);
       const sameSource = current?.source === input.source;
       if ((current?.revision ?? 0) !== input.expectedRevision) throw new StateError(409, 'State revision conflict', sameSource ? current : undefined);
+      if (input.expectedRevision === Number.MAX_SAFE_INTEGER) throw new StateError(409, 'State revision exhausted');
       const record = { protocolVersion, componentsVersion: sameSource ? current.componentsVersion : componentsVersion, session: input.session, block: input.block, revision: (current?.revision ?? 0) + 1, sourceRevision: input.sourceRevision, source: input.source, state: input.state };
       const bytes = Buffer.from(JSON.stringify(record));
       if (bytes.length > LIMITS.recordBytes) throw new StateError(413, 'Record exceeds limit');

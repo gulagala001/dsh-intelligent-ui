@@ -19,7 +19,7 @@ export function decorateAssistantSlot(slots, decorate) {
     if (!original) return;
     // Disposal deactivates the receiver before effects run. A live root can
     // publish this synchronous refresh without retaining a plugin contribution.
-    const publisher = slots.ctx?.fiber?.uid === null ? slots.ctx.root.get('slots') : slots;
+    const publisher = slots.ctx?.fiber?.uid === null ? (slots.ctx[Symbol.for('cordis.root')] ?? slots.ctx.root).get('slots') : slots;
     if (!publisher || publisher.ctx?.fiber?.uid === null) return;
     const priority = Math.max(...entries.map(entry => entry.options.priority ?? 0)) + 1;
     if (!Number.isFinite(priority)) throw new Error('Cannot publish assistant decoration at a finite non-winning priority');

@@ -31,7 +31,7 @@ test('dedicated packaged prompt locates chart references through the native read
   await f.page.locator(`[data-row-key="session:${sessionId}"]`).click();
   const surface=f.page.locator('[data-iui-block]').first();
   await surface.locator('svg').waitFor();
-  await until(async()=>(await surface.innerText()).includes('已保存'));
+  await surface.getByRole('status').filter({ hasText: /^默认设置$/ }).waitFor();
   assert.equal(await surface.locator('[role="alert"]').count(),0);
   assert.deepEqual(f.errors,[]);
   await f.page.screenshot({path:join(evidence,'chart-reference.png'),fullPage:true});

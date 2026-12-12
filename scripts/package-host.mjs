@@ -7,7 +7,10 @@ import {packageManager} from './package-manager.mjs';
 const root=fileURLToPath(new URL('../',import.meta.url));
 const host=process.argv[2],pins=hostPins(host),pnpm=packageManager();
 const sourcePackage=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
-if(host!==sourcePackage.engines.dsh)throw Error(`This source targets DSH ${sourcePackage.engines.dsh}; use the matching release source for ${host}`);
+// The runtime range can be '*'. A reproducible build still belongs to the
+// SDK declared by the source and its frozen lock.
+const sourceHost = sourcePackage.devDependencies?.['@deepseek-ai/dsh'] ?? sourcePackage.version.split('.iui.')[0];
+if (host !== sourceHost) throw Error(`The source SDK is DSH ${sourceHost}. Use its matching release source for ${host}.`);
 execFileSync(process.execPath,[join(root,'scripts/check-public-files.mjs')],{cwd:root,stdio:'inherit',timeout:120000});
 const buildRoot=resolve(process.env.IUI_BUILD_ROOT??resolve(root,'work','builds')),out=resolve(process.env.IUI_PACKAGE_OUT??resolve(root,'work','packages'));
 await mkdir(buildRoot,{recursive:true});await mkdir(out,{recursive:true});
@@ -25,9 +28,9 @@ let backup,installed=false;
 try{
 packDir=await mkdtemp(join(packageOut,'.iui-pack-'));
 for(const name of copied)await cp(join(root,name),join(dir,name),{recursive:true,force:true});
-const pkg=JSON.parse(await readFile(join(root,'package.json'),'utf8'));
+const pkg=sourcePackage;
 const revision=pkg.version.match(/\.iui\.(\d+\.\d+\.\d+)$/)?.[1];if(!revision)throw Error('Package version must include a complete IUI semantic version');
-pkg.version=host+'.iui.'+revision;pkg.engines.dsh=host;pkg.devDependencies['@deepseek-ai/dsh']=host;pkg.peerDependencies['@deepseek-ai/dsh']=host;
+pkg.version=host+'.iui.'+revision;pkg.devDependencies['@deepseek-ai/dsh']=host;pkg.peerDependencies['@deepseek-ai/dsh']=host;
 for(const section of ['devDependencies','peerDependencies']){pkg[section]['@deepseek-ai/cordis']=pins.cordis;pkg[section]['@deepseek-ai/schemastery']=pins.schema;}
 const workspace=parse(await readFile(join(root,'pnpm-workspace.yaml'),'utf8'));
 prepareSdk(dir);

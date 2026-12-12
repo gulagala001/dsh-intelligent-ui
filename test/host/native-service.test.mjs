@@ -20,7 +20,13 @@ async function sdk(name) {
   let path;
   try { path = requireSdk.resolve(name); }
   catch (error) {
-    if (!process.env.IUI_TEST_SDK_ROOT) throw error;
+    if (error.code !== 'MODULE_NOT_FOUND') throw error;
+    // The source SDK links the CLI into this checkout. Its workspace owns
+    // the session and server modules, which need not be direct dependencies.
+    const fromHost = createRequire(requireSdk.resolve('@deepseek-ai/dsh/package.json'));
+    try { path = fromHost.resolve(name); }
+    catch (missing) { if (!process.env.IUI_TEST_SDK_ROOT || missing.code !== 'MODULE_NOT_FOUND') throw missing; }
+    if (path) return import(pathToFileURL(path));
     const packageName = name.slice(name.lastIndexOf('/') + 1);
     const pnpm = join(sdkRoot, 'node_modules', '.pnpm');
     const version = requireSdk('@deepseek-ai/dsh/package.json').version;

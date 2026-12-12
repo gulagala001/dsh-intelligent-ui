@@ -74,10 +74,10 @@ function checkHistory(cwd, ref) {
   if (git(cwd, ['rev-parse', '--is-shallow-repository']).trim() === 'true') throw Error('Public history checks require a full clone (fetch-depth: 0).');
   const commit = git(cwd, ['rev-parse', '--verify', '--end-of-options', `${ref}^{commit}`]).trim();
   const commits = git(cwd, ['rev-list', commit]).trim().split('\n').filter(Boolean);
-  const paths = new Set();
-  // Enumerate each tree: object-list deduplication can hide a forbidden path sharing an allowed blob.
-  for (const revision of commits) for (const path of git(cwd, ['ls-tree', '-r', '--name-only', '-z', revision]).split('\0').filter(Boolean)) paths.add(path);
-  checkPaths([...paths], `Git history ${ref}`, false);
+  // Check every added name, including a second path for the same bytes,
+  // both parents of merges, and files removed by later commits.
+  const paths = git(cwd, ['log', '--root', '-m', '--no-renames', '--format=', '--name-only', '--diff-filter=AMT', '-z', commit]);
+  checkPaths(paths.split('\0').filter(Boolean), 'Git history ' + ref, false);
   return `${commits.length} reachable commits`;
 }
 

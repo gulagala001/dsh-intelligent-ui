@@ -11,8 +11,9 @@ const rounds = [
   0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
 ];
 const rotate=(value,bits)=>(value>>>bits)|(value<<(32-bits));
+const encoder = new TextEncoder();
 export function identityDigest(text) {
-  const input=new TextEncoder().encode(text),bytes=new Uint8Array(Math.ceil((input.length+9)/64)*64);
+  const input=encoder.encode(text),bytes=new Uint8Array(Math.ceil((input.length+9)/64)*64);
   bytes.set(input);bytes[input.length]=0x80;
   const data=new DataView(bytes.buffer),bitLength=input.length*8;
   data.setUint32(bytes.length-8,Math.floor(bitLength/4294967296));data.setUint32(bytes.length-4,bitLength>>>0);
@@ -58,6 +59,9 @@ export function collectionIdentities(list,b,depth=0){
 
 // Chart and table selections persist these keys across renders and sessions.
 export function valueIdentity(value) {
+  if (value === null || typeof value !== 'object' && typeof value !== 'function') {
+    return JSON.stringify([typeof value, value]);
+  }
   return JSON.stringify([typeof value, value], (_key, item) => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
     return Object.fromEntries(Object.keys(item).sort().map(key => [key, item[key]]));

@@ -2,6 +2,8 @@
 
 <h1 align="center">DSH Intelligent UI</h1>
 
+> **本地开发版支持 DSH 0.3.0 Alpha 1。** 下方发布链接和版本要求对应此前的公开版本。
+
 <p align="center"><strong>让 AI 的回答变成能直接动手调的小工具：改个数字，结果马上变。</strong><br>DeepSeek Harness 插件</p>
 
 <p align="center"><strong>简体中文</strong> · <a href="README_EN.md">English</a></p>

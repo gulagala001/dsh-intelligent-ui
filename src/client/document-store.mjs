@@ -80,7 +80,7 @@ async function request(session,block,input,signal) {
   if(input===undefined) {
     if(await sourceHash(record.source)!==record.sourceRevision)throw invalid();
   } else if(record.persisted===false||record.source!==input.source||record.sourceRevision!==input.sourceRevision
-    ||record.revision<=input.expectedRevision||!sameJSONValue(record.state,JSON.parse(JSON.stringify(input.state))))throw invalid();
+    ||record.revision!==input.expectedRevision+1||!sameJSONValue(record.state,JSON.parse(JSON.stringify(input.state))))throw invalid();
   if(signal?.aborted)throw new DOMException('Aborted','AbortError');
   return projected?{...record,persisted:false}:record;
 }
@@ -103,11 +103,17 @@ export class DocumentStore {
     const knownVersion=incomingDraft?.componentsVersion??(changedSource?componentsVersion:this.snapshot.componentsVersion??componentsVersion);
     this.playback.reset();const ticket=++this.generation;this.controller?.abort();clearTimeout(this.timer);this.sourceRevision=null;
     this.writing?.controller.abort();this.writing=null;this.reloadBeforeSave=false;
+    // Reloading the same source must retain the CAS basis even if storage is
+    // unavailable or full. A fresh revision alone is not permission to write.
+    if(!changedSource&&this.dirty.size){
+      this.incomingDraft??=this.draftSnapshot();
+      this.conflictRecord=null;
+    }
     if(changedSource){
       // A cancel may legally finish the old gesture before its API retires.
       // Keep that draft under its old source, never merge it into the new one.
       if(this.dirty.size){
-        const draft={source:this.snapshot.source,state:structuredClone(this.state),dirty:[...this.dirty],attempt:this.attempt,revision:this.revision,conflict:Boolean(this.conflictRecord),componentsVersion:this.snapshot.componentsVersion??1};
+        const draft=this.incomingDraft??this.draftSnapshot();
         this.previousDraftPersisted=this.writeJournal();this.previousDraft=draft;
         if(this.previousDraftPersisted)this.unbackedDrafts.delete(draft.source);else this.unbackedDrafts.set(draft.source,draft);
       }
@@ -143,9 +149,8 @@ export class DocumentStore {
       if(this.disposed||ticket!==this.generation||this.snapshot.source!==source||this.snapshot.streaming)return;
       if(record.sourceRevision!==hash)throw new UIError('SOURCE','作品内容已变化，请重新打开');
       assertJSON(record.state);const draft=this.restoreJournal(source);this.revision=record.revision;this.sourceRevision=hash;
-      const next=this.mergeState(record.state);
-      let tree;
-      try { tree=evaluateDocument(this.document,next); }
+      let tree,next;
+      try { ({tree,state:next}=this.mergeDocument(record.state,draft)); }
       catch(error) {
         if(!this.dirty.size)throw error;
         // An incompatible remote merge must not make a recoverable draft
@@ -175,26 +180,27 @@ export class DocumentStore {
     const changed=new Set([name]),checked=this.checkTableSelections({...this.state,[name]:value},changed,new Set([name]));
     this.state=checked.state;changed.forEach(key=>this.dirty.add(key));this.writeJournal();this.publish({tree:checked.tree,status:this.conflictRecord?'conflict':'unsaved',error:this.conflictRecord?this.snapshot.error:''});this.scheduleSave();
   }
-  checkTableSelections(state,changed,explicitBindings) {
+  checkTableSelections(state,changed,explicitBindings,merge) {
     for(let round=0;round<=LIMITS.stateKeys;round++){
       const tree=evaluateDocument(this.document,state);
-      const result=reconcileTableSelections(tree,state,this.snapshot.tree,this.state,explicitBindings);
+      const result=reconcileTableSelections(tree,state,merge?.previous??this.snapshot.tree,merge?.state??this.state,explicitBindings,merge);
       if(!result.cleared.size)return{state,tree};
       state=result.state;result.cleared.forEach(name=>changed.add(name));
     }
     throw new UIError('ACTION','表格选择无法与当前数据保持一致');
   }
-  reset(name){this.set(name,this.defaults[name]??null);}
+  reset(name){this.set(name,this.defaults[String(name).replace(/^\$/,'')]??null);}
   action(value,onSubmit) {
     if(!this.editable)throw new UIError('BUSY','等待内容完成后再操作');
     const actions=Array.isArray(value)?value:[value];if(actions.length>30)throw new UIError('ACTION','动作过多');
-    let next={...this.state};const changed=new Set(),explicitBindings=new Set();let submission;
+    let next={...this.state};const changed=new Set(),explicitBindings=new Set();let submission,checked;
     for(const action of actions){
       if(!action||typeof action!=='object')throw new UIError('ACTION','动作格式无效');
       if(action.type==='submit'){
         if(submission!==undefined||typeof action.text!=='string'||action.text.length>16000||action.fields&&!Array.isArray(action.fields))throw new UIError('ACTION','提交格式无效');
-        next=this.checkTableSelections(next,changed,explicitBindings).state;
-        const selected=Object.fromEntries((action.fields??[]).map(name=>{if(!validName(name))throw new UIError('NAME','无效字段');return [name,next[name]??null];}));assertJSON(selected);
+        checked=this.checkTableSelections(next,changed,explicitBindings);
+        next=checked.state;
+        const selected=Object.fromEntries((action.fields??[]).map(name=>{if(!validName(name))throw new UIError('NAME','无效字段');return [name,next[name.replace(/^\$/,'')]??null];}));assertJSON(selected);
         submission=action.text+(Object.keys(selected).length?'\n\n所选设置：\n'+JSON.stringify(selected,null,2):'');continue;
       }
       if(!validName(action.name))throw new UIError('NAME','无效变量');const name=action.name.replace(/^\$/,'');
@@ -206,8 +212,9 @@ export class DocumentStore {
       else throw new UIError('ACTION','未知动作');
       changed.add(name);
       explicitBindings.add(name);
+      checked=undefined;
     }
-    const checked=this.checkTableSelections(next,changed,explicitBindings);next=checked.state;const tree=checked.tree;
+    checked??=this.checkTableSelections(next,changed,explicitBindings);next=checked.state;const tree=checked.tree;
     if(submission!==undefined&&!onSubmit)throw new UIError('SUBMIT','当前作品不能继续对话');
     if(changed.size){this.state=next;changed.forEach(name=>this.dirty.add(name));this.writeJournal();this.publish({tree,status:this.conflictRecord?'conflict':'unsaved',error:this.conflictRecord?this.snapshot.error:''});this.scheduleSave();}
     if(submission!==undefined){
@@ -223,12 +230,30 @@ export class DocumentStore {
     for(const name of this.dirty)next[name]=this.state[name];
     return next;
   }
+  mergeDocument(remote,draft) {
+    const state=this.mergeState(remote),local=new Set(),other=new Set();
+    if(this.dirty.size)for(const [name,value] of Object.entries(state)){
+      if(value?.selected!=null)(this.dirty.has(name)?local:other).add(name);
+    }
+    if(!local.size&&!other.size)return {state,tree:evaluateDocument(this.document,state)};
+    const previous=local.size&&draft?evaluateDocument(this.document,this.mergeState(draft.state)):this.snapshot.tree;
+    const tree=other.size?evaluateDocument(this.document,{...this.defaults,...remote}):null;
+    const cleared=new Set();
+    const checked=this.checkTableSelections(state,cleared,new Set(),{local,remote:other,previous,tree,state});
+    for(const name of cleared)this.dirty.add(name);
+    return {...checked,cleared:cleared.size};
+  }
   async save({resolveConflict=false}={}) {
     clearTimeout(this.timer);
     if(!this.editable||!this.sourceRevision||!this.dirty.size||this.writing||this.conflictRecord&&!resolveConflict)return;
     const ticket=this.generation,source=this.snapshot.source,hash=this.sourceRevision;
-    const writing={controller:new AbortController()};this.writing=writing;this.publish({status:'saving'});
+    const writing={controller:new AbortController()};this.writing=writing;
+    // A synchronous subscriber can retire this generation on any publication,
+    // including error feedback from writeJournal.
+    const active=()=>!this.disposed&&this.writing===writing&&ticket===this.generation;
     try{
+      this.publish({status:'saving'});
+      if(!active())return;
       if(this.reloadBeforeSave){
         // Recovery owns the same write slot as the following POST. A second
         // retry cannot race its GET and overwrite a newer save receipt.
@@ -247,22 +272,27 @@ export class DocumentStore {
           this.conflictRecord=current;
           this.publish({status:'conflict',error:'另一处修改了设置。你的操作已保留，可确认后保存。'});return;
         }
-        const next=this.mergeState(current.state);
         this.conflictRecord=current;
-        const tree=evaluateDocument(this.document,next);
+        const {state:next,tree}=this.mergeDocument(current.state);
         this.state=next;this.conflictRecord=null;
         if(!this.dirty.size){
           this.writeJournal();
           this.publish({tree,componentsVersion:current.componentsVersion??this.snapshot.componentsVersion,status:'saved',error:''});return;
         }
         this.publish({tree,componentsVersion:current.componentsVersion??this.snapshot.componentsVersion});
+        if(!active())return;
       }
-      const state=structuredClone(this.conflictRecord?this.mergeState(this.conflictRecord.state):this.state),names=new Set(this.dirty);
-      // Local and remote edits can be valid separately but incompatible together.
-      // Validate that combination before replacing the durable record.
-      if(this.conflictRecord)evaluateDocument(this.document,state);
+      // Incorporate any selection invalidated by the confirmed merge before
+      // taking the snapshot. A delayed receipt must still respect later edits.
+      const merged=this.conflictRecord?this.mergeDocument(this.conflictRecord.state):null;
+      const state=structuredClone(merged?.state??this.state),names=new Set(this.dirty);
+      if(merged?.cleared){
+        this.state=merged.state;this.publish({tree:merged.tree});
+        if(!active())return;
+      }
       this.attempt={revision:this.revision,digest:stateDigest(state)};
       this.writeJournal();
+      if(!active())return;
       const record=await this.request(this.sessionId,this.blockId,{session:this.sessionId,block:this.blockId,expectedRevision:this.revision,sourceRevision:hash,source,state},writing.controller.signal);
       if(this.disposed||ticket!==this.generation)return;
       this.attempt=null;this.revision=record.revision;this.conflictRecord=record;
@@ -270,7 +300,7 @@ export class DocumentStore {
       for(const name of names)if(sameJSONValue(this.state[name],state[name]))this.dirty.delete(name);
       // The dirty set owns edit intent, including reselecting an unchanged value.
       // Keep the usable local state if later edits cannot merge with this receipt.
-      const settled=this.mergeState(record.state??state),tree=evaluateDocument(this.document,settled);
+      const {state:settled,tree}=this.mergeDocument(record.state??state);
       this.state=settled;this.conflictRecord=null;this.writeJournal();
       this.publish({tree,componentsVersion:record.componentsVersion??this.snapshot.componentsVersion,status:this.dirty.size?'unsaved':'saved',error:''});
     }catch(error){
@@ -284,7 +314,7 @@ export class DocumentStore {
           if(uncertain){this.conflictRecord=null;this.reloadBeforeSave=true;}
           this.publish({status:this.conflictRecord?'conflict':'save-error',error:(uncertain?'保存结果待核实：':'设置尚未保存：')+error.message});
         }
-        this.writeJournal();
+        if(active())this.writeJournal();
       }
     }
     finally{if(this.writing===writing){this.writing=null;if(this.dirty.size&&this.snapshot.status==='unsaved')this.scheduleSave();}}
@@ -295,6 +325,10 @@ export class DocumentStore {
     return {state:this.state,streaming:this.snapshot.streaming,disabled:!this.editable,blockId:this.blockId,playback:this.playback,playbackVersion:this.generation,set:(n,v)=>current(()=>this.set(n,v)),widget:(path,initial)=>this.widget(path,initial),setWidget:(path,value)=>current(()=>this.setWidget(path,value)),reset:n=>current(()=>this.reset(n)),action:a=>current(()=>this.action(a,onSubmit)),evaluate:(formula,locals={})=>safeEvaluate(formula,this.state,locals),sceneView:(scene,bind)=>sceneView(scene,this.state[bind])};
   }
   dispose(){if(this.disposed)return;this.writeJournal();this.playback.reset();clearTimeout(this.timer);this.controller?.abort();this.writing?.controller.abort();this.writing=null;this.disposed=true;this.listeners.clear();}
+  draftSnapshot(){
+    return {source:this.snapshot.source,state:structuredClone(this.state),dirty:[...this.dirty],attempt:this.attempt,
+      revision:this.revision,conflict:Boolean(this.conflictRecord),componentsVersion:this.snapshot.componentsVersion??1};
+  }
   journalKey(source){
     if(this.journalSource!==source){this.journalSource=source;this.sourceJournalKey='dsh-iui.draft.v1:'+this.sessionId+':'+this.blockId+':'+identityDigest(source);}
     return this.sourceJournalKey;
@@ -313,7 +347,9 @@ export class DocumentStore {
         }
         this.journalError='';return true;
       }
-      const value=JSON.stringify({source,state:this.state,dirty:[...this.dirty],attempt:this.attempt,revision:this.revision,conflict:Boolean(this.conflictRecord),componentsVersion:this.snapshot.componentsVersion??1});if(value.length>300000)throw new UIError('JOURNAL','本地草稿过大');storage.setItem(key,value);this.unbackedDrafts.delete(source);this.journalError='';return true;
+      const draft=this.incomingDraft?.source===source?this.incomingDraft:
+        {source,state:this.state,dirty:[...this.dirty],attempt:this.attempt,revision:this.revision,conflict:Boolean(this.conflictRecord),componentsVersion:this.snapshot.componentsVersion??1};
+      const value=JSON.stringify(draft);if(value.length>300000)throw new UIError('JOURNAL','本地草稿过大');storage.setItem(key,value);this.unbackedDrafts.delete(source);this.journalError='';return true;
     }catch{this.journalError='本地草稿暂时无法备份，请保持页面打开并重试保存。';if(!this.disposed)this.publish();return false;}
   }
   restoreJournal(source){

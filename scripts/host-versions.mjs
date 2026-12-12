@@ -11,7 +11,7 @@ export const hostVersions = Object.freeze({
 });
 
 export function hostPins(host) {
-  const pins = hostVersions[host];
+  const pins = Object.hasOwn(hostVersions, host) ? hostVersions[host] : undefined;
   if (!pins) throw Error(`Choose a pinned full DSH version: ${Object.keys(hostVersions).join(', ')}`);
   return { ...pins, framework: {
     '@deepseek-ai/cordis': pins.cordis,

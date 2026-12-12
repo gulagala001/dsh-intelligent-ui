@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { hostFixture, until } from '../fixtures/host.mjs';
 
@@ -36,8 +36,9 @@ test('current package uses the official tool loop, native UI submission and pers
   await f.page.getByText('原生提交已收到。', { exact: true }).waitFor();
   assert.deepEqual(f.errors, []);
   const health = (await f.api('/health')).body;
-  assert.equal(health.version, process.env.IUI_EXPECT_VERSION);
-  assert.equal(health.sdkVersion, process.env.IUI_EXPECT_HOST);
+  const manifest = JSON.parse(await readFile(new URL('../../package.json', import.meta.url)));
+  assert.equal(health.version, process.env.IUI_EXPECT_VERSION ?? manifest.version);
+  assert.equal(health.sdkVersion, process.env.IUI_EXPECT_HOST ?? manifest.devDependencies['@deepseek-ai/dsh']);
   if (process.env.IUI_COMPAT_EVIDENCE) {
     await mkdir(process.env.IUI_COMPAT_EVIDENCE, { recursive: true });
     await writeFile(join(process.env.IUI_COMPAT_EVIDENCE, 'result.json'), JSON.stringify({ health, sessionId, block, revision: state.revision, state: state.state, nativeRead: true, nativeSubmit: true, expandedPane: true, browserReload: true, modelIsSynthetic: true, errors: f.errors }, null, 2));

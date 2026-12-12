@@ -23,7 +23,7 @@ test('packaged native state EIO preserves table/chart draft, retries atomically 
   await until(async()=>(await f.rpc('session/list',{_request:{}})).items.find(item=>item.sessionId===sessionId&&!item.running&&!item.blank));
   await f.page.locator(`[data-row-key="session:${sessionId}"]`).click();
   const surface=f.page.locator('[data-iui-block]').first();await surface.locator('.iui-chart svg').waitFor();
-  await until(async()=>(await surface.innerText()).includes('已保存'));
+  await surface.getByRole('status').filter({ hasText: /^默认设置$/ }).waitFor();
   const block=await surface.getAttribute('data-iui-block');
   await surface.locator('.iui-table-sort').filter({hasText:'类别'}).click();
   await surface.locator('.iui-table-sort').filter({hasText:'类别'}).click();

@@ -2,16 +2,16 @@
 
 <h1 align="center">DSH Intelligent UI</h1>
 
-> **[DSH 0.3.0 RC1 · 1.0.22](https://github.com/gulagala001/dsh-intelligent-ui/releases/latest)** · Use the RC1 .tgz asset. The installation links below are for DSH 0.2.2.
+> **[DSH 0.3.0 RC1 · 1.0.22](https://github.com/gulagala001/dsh-intelligent-ui/releases/latest)** · For earlier DSH versions, use a [matching release](https://github.com/gulagala001/dsh-intelligent-ui/releases).
 
 <p align="center"><strong>Turn AI answers into small tools you can work with: change a number and the result updates instantly.</strong><br>A DeepSeek Harness plugin</p>
 
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 <p align="center">
-  <a href="https://github.com/gulagala001/dsh-intelligent-ui/releases/tag/v0.2.2-rc.3.iui.1.0.21"><img alt="IUI 1.0.21" src="https://img.shields.io/badge/release-1.0.21-0969da?style=flat-square"></a>
+  <a href="https://github.com/gulagala001/dsh-intelligent-ui/releases/tag/v0.3.0-rc.1.iui.1.0.22"><img alt="IUI 1.0.22" src="https://img.shields.io/badge/release-1.0.22-0969da?style=flat-square"></a>
   <a href="https://github.com/gulagala001/dsh-intelligent-ui/releases"><img alt="GitHub total downloads" src="https://img.shields.io/github/downloads/gulagala001/dsh-intelligent-ui/total?style=flat-square&amp;label=GitHub%20downloads&amp;color=0969da"></a>
-  <a href="#readme-install"><img alt="DSH 0.2.2-rc.3" src="https://img.shields.io/badge/DSH-0.2.2--rc.3-0969da?style=flat-square"></a>
+  <a href="#readme-install"><img alt="DSH 0.3.0-rc.1" src="https://img.shields.io/badge/DSH-0.3.0--rc.1-0969da?style=flat-square"></a>
   <a href="https://github.com/gulagala001/dsh-intelligent-ui/stargazers"><img alt="GitHub Stars" src="https://img.shields.io/github/stars/gulagala001/dsh-intelligent-ui?style=flat-square&amp;color=0969da"></a>
 </p>
 
@@ -36,17 +36,17 @@
 
 ## Quick start
 
-**Requires:** DSH **0.2.2-rc.3**, Node.js **24.9.0+** and a model configured in DSH. How good the results are depends mostly on the model.
+**Requires:** DSH **0.3.0-rc.1**, Node.js **24.22.3 (24.x) / ≥26.13.1** and a model configured in DSH. How good the results are depends mostly on the model.
 
 ### 1. Install
 
 In DSH, open **Plugins → Add plugin** and paste:
 
 ```text
-https://github.com/gulagala001/dsh-intelligent-ui/releases/download/v0.2.2-rc.3.iui.1.0.21/dsh-intelligent-ui-0.2.2-rc.3.iui.1.0.21.tgz
+https://github.com/gulagala001/dsh-intelligent-ui/releases/download/v0.3.0-rc.1.iui.1.0.22/dsh-intelligent-ui-0.3.0-rc.1.iui.1.0.22.tgz
 ```
 
-When your current task finishes, fully restart DSH when prompted. Your settings and conversations stay as they were. For command-line installs, upgrades and removal, see the [installation guide](docs/install_EN.md). Checksums: [SHA256SUMS](https://github.com/gulagala001/dsh-intelligent-ui/releases/download/v0.2.2-rc.3.iui.1.0.21/SHA256SUMS).
+When your current task finishes, fully restart DSH when prompted. Your settings and conversations stay as they were. For command-line installs, upgrades and removal, see the [installation guide](docs/install_EN.md). Checksums: [SHA256SUMS](https://github.com/gulagala001/dsh-intelligent-ui/releases/download/v0.3.0-rc.1.iui.1.0.22/SHA256SUMS).
 
 ### 2. Try it
 

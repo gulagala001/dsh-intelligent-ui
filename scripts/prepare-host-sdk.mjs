@@ -52,6 +52,14 @@ function git(directory, ...args) {
 }
 
 function pnpm(directory, args) {
+  // npm exec can resolve a stale Windows shim after the SDK installation.
+  // For the build, use the exact pnpm that the frozen SDK just installed.
+  const local = join(directory, 'node_modules/pnpm');
+  if (args[0] === 'run' && existsSync(join(local, 'package.json'))) {
+    const pkg = JSON.parse(readFileSync(join(local, 'package.json'), 'utf8'));
+    if (pkg.name + '@' + pkg.version === 'pnpm@11.28.5')
+      return execFileSync(process.execPath, [join(local, 'bin/pnpm.mjs'), ...args], { cwd: directory, stdio: 'inherit' });
+  }
   const options = { cwd: directory, stdio: 'inherit', shell: process.platform === 'win32' };
   execFileSync('npm', ['exec', '--yes', '--package=pnpm@11.28.5', '--', 'pnpm', ...args], options);
 }

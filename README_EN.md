@@ -2,7 +2,7 @@
 
 <h1 align="center">DSH Intelligent UI</h1>
 
-> **The local development build targets DSH 0.3.0 Alpha 1.**  The release links and requirements below describe the previous public build.
+> **[DSH 0.3.0 RC1 · 1.0.22](https://github.com/gulagala001/dsh-intelligent-ui/releases/latest)** · Use the RC1 .tgz asset. The installation links below are for DSH 0.2.2.
 
 <p align="center"><strong>Turn AI answers into small tools you can work with: change a number and the result updates instantly.</strong><br>A DeepSeek Harness plugin</p>
 

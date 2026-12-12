@@ -1,3 +1,29 @@
+# Intelligent UI 1.0.22 · DSH 0.3.0-rc.1
+
+[中文](#zh-1022) · [English](#en-1022)
+
+<a id="zh-1022"></a>
+
+## 中文
+
+- 改善文档并发写入、表格选区和图表更新。
+- 适配 DSH 0.3.0 RC1。旧版 0.2.2 请使用对应的历史发行包。
+
+<a id="en-1022"></a>
+
+## English
+
+- Improved concurrent document edits, table selection and chart updates.
+- Targets DSH 0.3.0 RC1. For DSH 0.2.2, use the corresponding earlier release.
+
+## 安装 / Installation
+
+DSH **0.3.0-rc.1** · Node.js **^24.22.3 || >=26.13.1**
+
+[固定安装包 / Install package](https://github.com/gulagala001/dsh-intelligent-ui/releases/download/v0.3.0-rc.1.iui.1.0.22/dsh-intelligent-ui-0.3.0-rc.1.iui.1.0.22.tgz) · [SHA256SUMS](https://github.com/gulagala001/dsh-intelligent-ui/releases/download/v0.3.0-rc.1.iui.1.0.22/SHA256SUMS)
+
+---
+
 # Intelligent UI 1.0.21 · DSH 0.2.2-rc.3
 
 [中文](#zh-1021) · [English](#en-1021)
